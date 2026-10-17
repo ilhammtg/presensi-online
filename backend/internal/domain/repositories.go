@@ -76,6 +76,7 @@ type ClassSessionRepository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*ClassSession, error)
 	FindByScheduleID(ctx context.Context, scheduleID uuid.UUID) ([]*ClassSession, error)
 	FindActiveByScheduleID(ctx context.Context, scheduleID uuid.UUID) (*ClassSession, error)
+	FindExpiredOpenSessions(ctx context.Context) ([]*ClassSession, error)
 	Close(ctx context.Context, sessionID uuid.UUID, bapTopic *string) error
 }
 

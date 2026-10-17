@@ -307,8 +307,12 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  let reconnectTimer = null
+  let isExplicitlyClosed = false
+
   function connectWebSocket(sessionId) {
-    disconnectWebSocket()
+    disconnectWebSocket(false)
+    isExplicitlyClosed = false
 
     const targetWsUrl = wsUrl(`/v1/ws?token=${authStore.token}&session_id=${sessionId}`)
 
@@ -332,6 +336,17 @@ export const useSessionStore = defineStore('session', () => {
       ws.onclose = () => {
         wsConnected.value = false
         console.log('WebSocket closed')
+        // Auto-reconnect jika sesi masih aktif dan tidak ditutup manual
+        if (currentSession.value && !isExplicitlyClosed) {
+          clearTimeout(reconnectTimer)
+          reconnectTimer = setTimeout(() => {
+            if (currentSession.value && !isExplicitlyClosed) {
+              const sessId = currentSession.value.id || currentSession.value.ID
+              console.log('⚡ Reconnecting WebSocket to session:', sessId)
+              connectWebSocket(sessId)
+            }
+          }, 3000)
+        }
       }
 
       ws.onerror = (err) => {
@@ -359,11 +374,10 @@ export const useSessionStore = defineStore('session', () => {
       case 'SESSION_CLOSED':
         currentSession.value = null
         qrToken.value = ''
-        disconnectWebSocket()
+        disconnectWebSocket(true)
         break
     }
   }
-
 
   async function fetchScheduleStudents(scheduleId) {
     if (!scheduleId) return []
@@ -382,7 +396,14 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function disconnectWebSocket() {
+  function disconnectWebSocket(permanent = true) {
+    if (permanent) {
+      isExplicitlyClosed = true
+    }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
     if (ws) {
       ws.close()
       ws = null

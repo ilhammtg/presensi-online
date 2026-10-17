@@ -1081,6 +1081,7 @@ onUnmounted(() => {
     clearInterval(clockTicker)
     clockTicker = null
   }
+  session.disconnectWebSocket(true)
 })
 
 // Watch route param sessionId to handle browser navigation (back/forward)

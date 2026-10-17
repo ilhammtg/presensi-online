@@ -461,23 +461,26 @@ type ProdiLiveClassItem struct {
 
 // ─────────────────────────── ERRORS ───────────────────────────
 
-// DomainError represents a business logic error with an HTTP-friendly code.
+// DomainError represents a business logic error with an HTTP-friendly code and error code string.
 type DomainError struct {
-	Code    int
-	Message string
+	Code    int    `json:"code"`
+	ErrCode string `json:"error_code"`
+	Message string `json:"message"`
 }
 
 func (e *DomainError) Error() string { return e.Message }
 
 var (
-	ErrSessionClosed    = &DomainError{Code: 400, Message: "sesi presensi telah berakhir"}
-	ErrQRExpired        = &DomainError{Code: 400, Message: "QR code telah kadaluwarsa"}
-	ErrNotEnrolled      = &DomainError{Code: 403, Message: "mahasiswa tidak terdaftar di kelas ini"}
-	ErrDeviceMismatch   = &DomainError{Code: 403, Message: "perangkat tidak sesuai, terindikasi titip absen"}
-	ErrOutsideGeofence  = &DomainError{Code: 422, Message: "anda berada di luar radius presensi"}
-	ErrAlreadySubmitted = &DomainError{Code: 409, Message: "presensi sudah tercatat untuk sesi ini"}
-	ErrScheduleNotToday = &DomainError{Code: 422, Message: "sesi presensi hanya dapat dibuka pada hari jadwal perkuliahan"}
-	ErrNotFound         = &DomainError{Code: 404, Message: "data tidak ditemukan"}
-	ErrUnauthorized     = &DomainError{Code: 401, Message: "akses tidak diizinkan"}
-	ErrForbidden        = &DomainError{Code: 403, Message: "akses ditolak"}
+	ErrSessionClosed    = &DomainError{Code: 400, ErrCode: "SESSION_NOT_OPEN", Message: "sesi presensi telah berakhir atau belum dibuka"}
+	ErrQRInvalid        = &DomainError{Code: 400, ErrCode: "QR_INVALID", Message: "format QR code tidak valid"}
+	ErrQRExpired        = &DomainError{Code: 400, ErrCode: "QR_EXPIRED", Message: "QR code telah kadaluwarsa"}
+	ErrNotEnrolled      = &DomainError{Code: 403, ErrCode: "NOT_ENROLLED", Message: "mahasiswa tidak terdaftar di kelas ini"}
+	ErrDeviceMismatch   = &DomainError{Code: 403, ErrCode: "DEVICE_NOT_APPROVED", Message: "perangkat tidak sesuai, terindikasi titip absen"}
+	ErrOutsideGeofence  = &DomainError{Code: 422, ErrCode: "OUT_OF_RADIUS", Message: "anda berada di luar radius presensi"}
+	ErrLocationBad      = &DomainError{Code: 422, ErrCode: "LOCATION_UNAVAILABLE", Message: "akurasi GPS tidak memadai atau lokasi tidak tersedia"}
+	ErrAlreadySubmitted = &DomainError{Code: 409, ErrCode: "ALREADY_ATTENDED", Message: "presensi sudah tercatat untuk sesi ini"}
+	ErrScheduleNotToday = &DomainError{Code: 422, ErrCode: "SESSION_NOT_OPEN", Message: "sesi presensi hanya dapat dibuka pada hari jadwal perkuliahan"}
+	ErrNotFound         = &DomainError{Code: 404, ErrCode: "NOT_FOUND", Message: "data tidak ditemukan"}
+	ErrUnauthorized     = &DomainError{Code: 401, ErrCode: "UNAUTHENTICATED", Message: "akses tidak diizinkan, silakan login kembali"}
+	ErrForbidden        = &DomainError{Code: 403, ErrCode: "FORBIDDEN", Message: "akses ditolak"}
 )

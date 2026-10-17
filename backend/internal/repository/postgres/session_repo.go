@@ -86,6 +86,36 @@ func (r *ClassSessionRepo) FindByScheduleID(ctx context.Context, scheduleID uuid
 	return out, rows.Err()
 }
 
+// FindExpiredOpenSessions returns all sessions that are still marked is_open = TRUE
+// but whose expires_at timestamp has passed.
+func (r *ClassSessionRepo) FindExpiredOpenSessions(ctx context.Context) ([]*domain.ClassSession, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT id, schedule_id, meeting_no, session_date, qr_seed, is_open,
+		       opened_at, closed_at, duration_minutes, expires_at, bap_topic, created_at
+		FROM class_sessions
+		WHERE is_open = TRUE AND expires_at < CURRENT_TIMESTAMP
+		ORDER BY expires_at ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("ClassSessionRepo.FindExpiredOpenSessions: %w", err)
+	}
+	defer rows.Close()
+
+	var out []*domain.ClassSession
+	for rows.Next() {
+		cs := &domain.ClassSession{}
+		if err := rows.Scan(
+			&cs.ID, &cs.ScheduleID, &cs.MeetingNo, &cs.SessionDate, &cs.QRSeed,
+			&cs.IsOpen, &cs.OpenedAt, &cs.ClosedAt, &cs.DurationMinutes, &cs.ExpiresAt,
+			&cs.BAPTopic, &cs.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, cs)
+	}
+	return out, rows.Err()
+}
+
 // Close marks a session as closed and optionally stores the BAP topic.
 func (r *ClassSessionRepo) Close(ctx context.Context, sessionID uuid.UUID, bapTopic *string) error {
 	tag, err := r.db.Exec(ctx, `

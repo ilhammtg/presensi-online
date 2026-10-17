@@ -440,3 +440,105 @@ func generateQRSeed() (string, error) {
 	}
 	return hex.EncodeToString(b), nil
 }
+
+// AutoCloseExpiredSessions queries all open sessions whose expires_at is past, closes them,
+// marks absent enrolled students as alpa, and cleans up active session state.
+func (uc *SessionUseCase) AutoCloseExpiredSessions(ctx context.Context) (int, error) {
+	expiredSessions, err := uc.sessionRepo.FindExpiredOpenSessions(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("failed to query expired sessions: %w", err)
+	}
+
+	closedCount := 0
+	defaultBAP := "Sesi perkuliahan ditutup secara otomatis oleh sistem karena telah melewati batas waktu."
+
+	for _, session := range expiredSessions {
+		// Stop rolling QR ticker if running
+		uc.mu.Lock()
+		if ch, ok := uc.stopChans[session.ID]; ok {
+			close(ch)
+			delete(uc.stopChans, session.ID)
+		}
+		uc.mu.Unlock()
+
+		bap := defaultBAP
+		if session.BAPTopic != nil && *session.BAPTopic != "" {
+			bap = *session.BAPTopic
+		}
+
+		if err := uc.sessionRepo.Close(ctx, session.ID, &bap); err != nil {
+			continue
+		}
+
+		// Automatically mark absent enrolled students as alpa
+		_ = uc.attendanceRepo.AutoMarkAlpa(ctx, session.ID, session.ScheduleID)
+
+		// Clean up Redis cache
+		_ = uc.qrCache.DeleteSeed(ctx, session.ID)
+		_ = uc.sessionCache.DeleteActiveSession(ctx, session.ScheduleID)
+
+		// Broadcast session closed
+		if uc.broadcaster != nil {
+			uc.broadcaster.BroadcastSessionClosed(session.ID, session.ID)
+			uc.broadcaster.BroadcastSessionClosed(session.ScheduleID, session.ID)
+		}
+
+		closedCount++
+	}
+
+	return closedCount, nil
+}
+
+// StartAutoCloseWorker starts a background periodic ticker to auto-close expired sessions.
+func (uc *SessionUseCase) StartAutoCloseWorker(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_, _ = uc.AutoCloseExpiredSessions(ctx)
+			}
+		}
+	}()
+}
+
+// AuthorizeScheduleAccess verifies whether a user has permission to access the schedule resource.
+// - Admin/Prodi: full access.
+// - Dosen: allowed only if user is the assigned lecturer for this schedule.
+// - Mahasiswa: allowed only if allowEnrolledStudent is true AND user is enrolled in this schedule.
+func (uc *SessionUseCase) AuthorizeScheduleAccess(ctx context.Context, scheduleID, userID uuid.UUID, role domain.UserRole, allowEnrolledStudent bool) error {
+	if role == domain.RoleSuperadmin || role == domain.RoleAdminProdi {
+		return nil
+	}
+
+	if role == domain.RoleDosen {
+		schedule, err := uc.scheduleRepo.FindByID(ctx, scheduleID)
+		if err != nil {
+			return err
+		}
+		if schedule.LecturerID != userID {
+			return domain.ErrForbidden
+		}
+		return nil
+	}
+
+	if role == domain.RoleMahasiswa {
+		if !allowEnrolledStudent {
+			return domain.ErrForbidden
+		}
+		enrolled, err := uc.studyPlanRepo.IsEnrolled(ctx, userID, scheduleID)
+		if err != nil {
+			return err
+		}
+		if !enrolled {
+			return domain.ErrForbidden
+		}
+		return nil
+	}
+
+	return domain.ErrForbidden
+}
+

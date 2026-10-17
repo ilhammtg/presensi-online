@@ -43,6 +43,10 @@ func (r *AttendanceRepo) Create(ctx context.Context, a *domain.Attendance) error
 		subSource, a.UpdatedBy, a.VerifiedByLecturer,
 	)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return domain.ErrAlreadySubmitted
+		}
 		return fmt.Errorf("AttendanceRepo.Create: %w", err)
 	}
 	return nil

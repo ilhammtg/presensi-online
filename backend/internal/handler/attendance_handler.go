@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,11 +27,12 @@ func NewAttendanceHandler(attendanceUC *app.AttendanceUseCase) *AttendanceHandle
 
 // ScanRequest is the JSON body for the scan endpoint.
 type ScanRequest struct {
-	SessionID string  `json:"session_id" binding:"required,uuid"`
-	QRToken   string  `json:"qr_token" binding:"required"`
-	DeviceID  string  `json:"device_id" binding:"required"`
-	Latitude  float64 `json:"latitude" binding:"required"`
-	Longitude float64 `json:"longitude" binding:"required"`
+	SessionID string   `json:"session_id" binding:"required,uuid"`
+	QRToken   string   `json:"qr_token" binding:"required"`
+	DeviceID  string   `json:"device_id" binding:"required"`
+	Latitude  float64  `json:"latitude" binding:"required"`
+	Longitude float64  `json:"longitude" binding:"required"`
+	Accuracy  *float64 `json:"accuracy"`
 }
 
 // ScanAttendance handles POST /v1/attendance/scan
@@ -38,19 +40,31 @@ type ScanRequest struct {
 func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 	var req ScanRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body: " + err.Error()})
+		log.Printf("[SCAN_REJECTED] error_code=QR_INVALID reason=\"%s\"\n", err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":      "invalid request body: " + err.Error(),
+			"error_code": "QR_INVALID",
+		})
 		return
 	}
 
 	studentID, ok := authmw.GetUserID(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user ID in token"})
+		log.Printf("[SCAN_REJECTED] session_id=%s error_code=UNAUTHENTICATED reason=\"missing user ID in token\"\n", req.SessionID)
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error":      "missing user ID in token",
+			"error_code": "UNAUTHENTICATED",
+		})
 		return
 	}
 
 	sessionID, err := uuid.Parse(req.SessionID)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid session_id"})
+		log.Printf("[SCAN_REJECTED] student_id=%s error_code=QR_INVALID reason=\"invalid session_id: %s\"\n", studentID, req.SessionID)
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":      "invalid session_id",
+			"error_code": "QR_INVALID",
+		})
 		return
 	}
 
@@ -61,17 +75,35 @@ func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 		DeviceID:  req.DeviceID,
 		Latitude:  req.Latitude,
 		Longitude: req.Longitude,
+		Accuracy:  req.Accuracy,
 	}
 
 	result, err := h.attendanceUC.ScanAttendance(c.Request.Context(), ucReq)
 	if err != nil {
 		if domainErr, ok := err.(*domain.DomainError); ok {
-			c.JSON(domainErr.Code, gin.H{"error": domainErr.Message})
+			errCode := domainErr.ErrCode
+			if errCode == "" {
+				errCode = "SERVER_ERROR"
+			}
+			log.Printf("[SCAN_REJECTED] session_id=%s student_id=%s error_code=%s reason=\"%s\"\n",
+				sessionID, studentID, errCode, domainErr.Message)
+			c.JSON(domainErr.Code, gin.H{
+				"error":      domainErr.Message,
+				"error_code": errCode,
+			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("[SCAN_REJECTED] session_id=%s student_id=%s error_code=SERVER_ERROR reason=\"%s\"\n",
+			sessionID, studentID, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":      err.Error(),
+			"error_code": "SERVER_ERROR",
+		})
 		return
 	}
+
+	log.Printf("[SCAN_SUCCESS] session_id=%s student_id=%s status=%s distance=%.1fm\n",
+		sessionID, studentID, result.Status, result.Distance)
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":         "presensi berhasil dicatat",

@@ -4,8 +4,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +25,7 @@ type ScanAttendanceRequest struct {
 	DeviceID  string
 	Latitude  float64
 	Longitude float64
+	Accuracy  *float64
 }
 
 // ScanAttendanceResult is returned to the handler after the pipeline runs.
@@ -84,6 +88,34 @@ func NewAttendanceUseCase(
 // ScanAttendance executes the 7-step attendance validation pipeline
 // as defined in the system specification (docs.md, Section 5).
 func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttendanceRequest) (*ScanAttendanceResult, error) {
+	// ─── Step 0: Unpack QR Payload jika dikirim sebagai JSON string ──────────
+	cleanToken := strings.TrimSpace(req.QRToken)
+	if strings.HasPrefix(cleanToken, "{") {
+		var payload struct {
+			SessionID string `json:"session_id"`
+			Token     string `json:"token"`
+		}
+		if err := json.Unmarshal([]byte(cleanToken), &payload); err == nil {
+			if payload.Token != "" {
+				cleanToken = payload.Token
+			}
+			if req.SessionID == uuid.Nil && payload.SessionID != "" {
+				if parsed, err := uuid.Parse(payload.SessionID); err == nil {
+					req.SessionID = parsed
+				}
+			}
+		}
+	}
+	req.QRToken = cleanToken
+	if req.QRToken == "" {
+		return nil, domain.ErrQRInvalid
+	}
+
+	// ─── Step 0B: Validasi Akurasi GPS (jika ada) ───────────────────────────
+	if req.Accuracy != nil && (*req.Accuracy > 200 || *req.Accuracy <= 0) {
+		return nil, domain.ErrLocationBad
+	}
+
 	// ─── Step 1: Verify session is open ───────────────────────────────────────
 	session, err := uc.sessionRepo.FindByID(ctx, req.SessionID)
 	if err != nil {
@@ -125,20 +157,32 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		return nil, fmt.Errorf("room lookup failed: %w", err)
 	}
 
+	radiusMeters := room.RadiusMeters
+	if radiusMeters <= 0 {
+		radiusMeters = 50 // default radius aman jika belum diset
+	}
+
 	roomDist := HaversineDistance(req.Latitude, req.Longitude, room.Latitude, room.Longitude)
-	isWithinGeofence := roomDist <= float64(room.RadiusMeters)
+	isWithinGeofence := false
+	if room.Latitude != 0 || room.Longitude != 0 {
+		isWithinGeofence = roomDist <= float64(radiusMeters)
+	}
 	minDistance := roomDist
 
-	// Check multi-point campus locations if room check fails
+	// Check multi-point campus locations if room check fails or room has no coords
 	if !isWithinGeofence && uc.systemRepo != nil {
 		campusLocs, err := uc.systemRepo.GetActiveCampusLocations(ctx)
 		if err == nil {
 			for _, loc := range campusLocs {
+				locRadius := loc.RadiusMeters
+				if locRadius <= 0 {
+					locRadius = 50
+				}
 				d := HaversineDistance(req.Latitude, req.Longitude, loc.Latitude, loc.Longitude)
-				if d < minDistance {
+				if minDistance == 0 || d < minDistance {
 					minDistance = d
 				}
-				if d <= float64(loc.RadiusMeters) {
+				if d <= float64(locRadius) {
 					isWithinGeofence = true
 					break
 				}
@@ -151,7 +195,7 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 	}
 	distance := minDistance
 
-	// ─── Step 6: Evaluate Attendance Time (tepat waktu / terlambat) ────────────
+	// ─── Step 6: Evaluate Attendance Time (tepat waktu / terlambat dari opened_at) ──
 	now := time.Now()
 	status := evaluateAttendanceStatus(session, schedule, now)
 
@@ -172,6 +216,10 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 	}
 
 	if err := uc.attendanceRepo.Create(ctx, attendance); err != nil {
+		// Jika constraint UNIQUE duplicate terjadi
+		if errors.Is(err, domain.ErrAlreadySubmitted) {
+			return nil, domain.ErrAlreadySubmitted
+		}
 		return nil, fmt.Errorf("failed to record attendance: %w", err)
 	}
 
@@ -228,23 +276,31 @@ func (uc *AttendanceUseCase) OverrideAttendance(ctx context.Context, req Overrid
 }
 
 // evaluateAttendanceStatus determines whether a student is on time or late.
-// Tolerance: 15 minutes after scheduled start time.
+// Sesuai spesifikasi: Batas toleransi dihitung dari opened_at sesi di server.
 const lateToleranceMinutes = 15
 
 func evaluateAttendanceStatus(session *domain.ClassSession, schedule *domain.ClassSchedule, now time.Time) domain.AttendanceStatus {
-	// Construct today's start time from the schedule
-	startStr := schedule.StartTime // "HH:MM:SS"
-	sessionDate := session.SessionDate
+	// Sesuai spesifikasi: Batas telat dihitung dari opened_at sesi di server.
+	var baseTime time.Time
+	if session != nil && !session.OpenedAt.IsZero() {
+		baseTime = session.OpenedAt
+	} else if schedule != nil && schedule.StartTime != "" {
+		sessionDate := time.Now()
+		if session != nil && !session.SessionDate.IsZero() {
+			sessionDate = session.SessionDate
+		}
+		loc := now.Location()
+		var h, m, s int
+		fmt.Sscanf(schedule.StartTime, "%d:%d:%d", &h, &m, &s)
+		baseTime = time.Date(
+			sessionDate.Year(), sessionDate.Month(), sessionDate.Day(),
+			h, m, s, 0, loc,
+		)
+	} else {
+		baseTime = now
+	}
 
-	loc := now.Location()
-	var h, m, s int
-	fmt.Sscanf(startStr, "%d:%d:%d", &h, &m, &s)
-
-	scheduledStart := time.Date(
-		sessionDate.Year(), sessionDate.Month(), sessionDate.Day(),
-		h, m, s, 0, loc,
-	)
-	deadline := scheduledStart.Add(lateToleranceMinutes * time.Minute)
+	deadline := baseTime.Add(lateToleranceMinutes * time.Minute)
 
 	if now.Before(deadline) || now.Equal(deadline) {
 		return domain.StatusHadir

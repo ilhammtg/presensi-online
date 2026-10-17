@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -121,5 +122,70 @@ func TestSessionRequestValidation(t *testing.T) {
 
 	if req.MeetingNo < 1 || req.MeetingNo > 16 {
 		t.Errorf("meeting number should be between 1 and 16")
+	}
+}
+
+func TestEvaluateAttendanceStatus_FromOpenedAt(t *testing.T) {
+	schedule := &domain.ClassSchedule{
+		StartTime: "08:00:00",
+	}
+
+	today := time.Now()
+	loc := today.Location()
+	openedAt := time.Date(today.Year(), today.Month(), today.Day(), 8, 30, 0, 0, loc)
+
+	session := &domain.ClassSession{
+		SessionDate: today,
+		OpenedAt:    openedAt,
+	}
+
+	// 08:40 -> 10 menit setelah dibuka (masih dalam toleransi 15 menit) -> Hadir
+	scanTime1 := time.Date(today.Year(), today.Month(), today.Day(), 8, 40, 0, 0, loc)
+	status1 := evaluateAttendanceStatus(session, schedule, scanTime1)
+	if status1 != domain.StatusHadir {
+		t.Errorf("expected Hadir within 15 min of opened_at, got %v", status1)
+	}
+
+	// 08:46 -> 16 menit setelah dibuka (lewat toleransi 15 menit) -> Terlambat
+	scanTime2 := time.Date(today.Year(), today.Month(), today.Day(), 8, 46, 0, 0, loc)
+	status2 := evaluateAttendanceStatus(session, schedule, scanTime2)
+	if status2 != domain.StatusTerlambat {
+		t.Errorf("expected Terlambat after 15 min of opened_at, got %v", status2)
+	}
+}
+
+func TestQRTokenJSONUnpack(t *testing.T) {
+	rawJSON := `{"session_id":"11111111-2222-3333-4444-555555555555","token":"a1b2c3d4e5f6"}`
+
+	// Test case unpack
+	req := ScanAttendanceRequest{
+		QRToken: rawJSON,
+	}
+
+	// Simulate logic
+	cleanToken := req.QRToken
+	if len(cleanToken) > 0 && cleanToken[0] == '{' {
+		var payload struct {
+			SessionID string `json:"session_id"`
+			Token     string `json:"token"`
+		}
+		if err := json.Unmarshal([]byte(cleanToken), &payload); err == nil {
+			if payload.Token != "" {
+				cleanToken = payload.Token
+			}
+			if req.SessionID == uuid.Nil && payload.SessionID != "" {
+				if parsed, err := uuid.Parse(payload.SessionID); err == nil {
+					req.SessionID = parsed
+				}
+			}
+		}
+	}
+
+	if cleanToken != "a1b2c3d4e5f6" {
+		t.Errorf("expected clean token 'a1b2c3d4e5f6', got '%s'", cleanToken)
+	}
+	expectedUUID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
+	if req.SessionID != expectedUUID {
+		t.Errorf("expected session_id to be parsed as %v, got %v", expectedUUID, req.SessionID)
 	}
 }

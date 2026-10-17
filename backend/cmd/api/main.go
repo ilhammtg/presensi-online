@@ -88,6 +88,9 @@ func main() {
 		cfg.QR.TOTPPeriodSeconds,
 	)
 
+	// Start background worker to automatically close expired sessions and mark unattended students as alpa
+	sessionUC.StartAutoCloseWorker(ctx, 1*time.Minute)
+
 	attendanceUC := app.NewAttendanceUseCase(
 		sessionRepo,
 		studyPlanRepo,

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -262,6 +263,27 @@ func (h *SessionHandler) GetScheduleStudents(c *gin.Context) {
 		return
 	}
 
+	userID, ok := authmw.GetUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	role, _ := authmw.GetUserRole(c)
+
+	// Mahasiswa is NOT allowed to view the full student roster; Dosen only if assigned to this schedule.
+	if err := h.sessionUC.AuthorizeScheduleAccess(c.Request.Context(), schedID, userID, role, false); err != nil {
+		if errors.Is(err, domain.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "akses ditolak: Anda tidak memiliki wewenang melihat daftar mahasiswa kelas ini"})
+			return
+		}
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "jadwal perkuliahan tidak ditemukan"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	students, err := h.sessionUC.GetEnrolledStudents(c.Request.Context(), schedID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -284,6 +306,27 @@ func (h *SessionHandler) GetScheduleSessions(c *gin.Context) {
 		return
 	}
 
+	userID, ok := authmw.GetUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	role, _ := authmw.GetUserRole(c)
+
+	// Dosen (assigned), enrolled Mahasiswa, or Admin
+	if err := h.sessionUC.AuthorizeScheduleAccess(c.Request.Context(), schedID, userID, role, true); err != nil {
+		if errors.Is(err, domain.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "akses ditolak: Anda tidak terdaftar pada jadwal perkuliahan ini"})
+			return
+		}
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "jadwal perkuliahan tidak ditemukan"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	sessions, nextMeeting, err := h.sessionUC.GetScheduleSessions(c.Request.Context(), schedID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -303,6 +346,27 @@ func (h *SessionHandler) GetClassRecap(c *gin.Context) {
 	schedID, err := uuid.Parse(idStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid schedule id"})
+		return
+	}
+
+	userID, ok := authmw.GetUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	role, _ := authmw.GetUserRole(c)
+
+	// Dosen (assigned), enrolled Mahasiswa, or Admin
+	if err := h.sessionUC.AuthorizeScheduleAccess(c.Request.Context(), schedID, userID, role, true); err != nil {
+		if errors.Is(err, domain.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "akses ditolak: Anda tidak memiliki akses ke rekap perkuliahan ini"})
+			return
+		}
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "jadwal perkuliahan tidak ditemukan"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 

@@ -70,6 +70,31 @@ func main() {
 		logger.Fatal("failed to schedule cron", zap.Error(err))
 	}
 
+	// Schedule periodic auto-close of expired class sessions & mark alpa
+	sessionRepo := postgres.NewClassSessionRepo(pgPool)
+	attendanceRepo := postgres.NewAttendanceRepo(pgPool)
+	_, err = c.AddFunc("@every 1m", func() {
+		expiredSessions, err := sessionRepo.FindExpiredOpenSessions(context.Background())
+		if err != nil {
+			logger.Error("worker: failed to query expired sessions", zap.Error(err))
+			return
+		}
+		for _, s := range expiredSessions {
+			defaultBAP := "Sesi perkuliahan ditutup secara otomatis oleh sistem karena telah melewati batas waktu."
+			bap := defaultBAP
+			if s.BAPTopic != nil && *s.BAPTopic != "" {
+				bap = *s.BAPTopic
+			}
+			if err := sessionRepo.Close(context.Background(), s.ID, &bap); err == nil {
+				_ = attendanceRepo.AutoMarkAlpa(context.Background(), s.ID, s.ScheduleID)
+				logger.Info("worker: auto-closed expired session and marked alpa", zap.String("session_id", s.ID.String()))
+			}
+		}
+	})
+	if err != nil {
+		logger.Fatal("failed to schedule auto-close cron", zap.Error(err))
+	}
+
 	c.Start()
 	logger.Info("sync worker started", zap.String("cron", cfg.Worker.Cron))
 

@@ -101,6 +101,8 @@ type AttendanceRepository interface {
 	SubmitPermissionRequest(ctx context.Context, sessionID, studentID uuid.UUID, status AttendanceStatus, notes string, attachmentURL *string) (*Attendance, error)
 	// AutoMarkAlpa marks all absent enrolled students who didn't scan or get permission as alpa upon session close.
 	AutoMarkAlpa(ctx context.Context, sessionID, scheduleID uuid.UUID) error
+	// FindHistoryByStudentID returns recent attendance history records for a student.
+	FindHistoryByStudentID(ctx context.Context, studentID uuid.UUID) ([]*StudentAttendanceHistoryItem, error)
 }
 
 // ProdiMonitoringRepository defines queries for Program Study monitoring.

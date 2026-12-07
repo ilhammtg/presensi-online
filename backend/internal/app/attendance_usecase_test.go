@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -188,4 +190,323 @@ func TestQRTokenJSONUnpack(t *testing.T) {
 	if req.SessionID != expectedUUID {
 		t.Errorf("expected session_id to be parsed as %v, got %v", expectedUUID, req.SessionID)
 	}
+}
+
+// ─── Full ScanAttendance Pipeline Mocks & Tests ──────────────────────────────
+
+type scanMockSessionRepo struct {
+	session *domain.ClassSession
+	err     error
+}
+
+func (m *scanMockSessionRepo) Create(ctx context.Context, cs *domain.ClassSession) error { return nil }
+func (m *scanMockSessionRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.ClassSession, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	return m.session, nil
+}
+func (m *scanMockSessionRepo) FindByScheduleID(ctx context.Context, scheduleID uuid.UUID) ([]*domain.ClassSession, error) {
+	return nil, nil
+}
+func (m *scanMockSessionRepo) FindActiveByScheduleID(ctx context.Context, scheduleID uuid.UUID) (*domain.ClassSession, error) {
+	return m.session, m.err
+}
+func (m *scanMockSessionRepo) FindExpiredOpenSessions(ctx context.Context) ([]*domain.ClassSession, error) {
+	return nil, nil
+}
+func (m *scanMockSessionRepo) Close(ctx context.Context, sessionID uuid.UUID, bapTopic *string) error {
+	return nil
+}
+
+type scanMockAttendanceRepo struct {
+	existing  *domain.Attendance
+	created   *domain.Attendance
+	createErr error
+}
+
+func (m *scanMockAttendanceRepo) Create(ctx context.Context, a *domain.Attendance) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	m.created = a
+	return nil
+}
+func (m *scanMockAttendanceRepo) FindBySessionAndStudent(ctx context.Context, sessionID, studentID uuid.UUID) (*domain.Attendance, error) {
+	if m.existing != nil {
+		return m.existing, nil
+	}
+	return nil, domain.ErrNotFound
+}
+func (m *scanMockAttendanceRepo) FindBySessionID(ctx context.Context, sessionID uuid.UUID) ([]*domain.Attendance, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) GetAttendeesBySessionID(ctx context.Context, sessionID uuid.UUID) ([]*domain.AttendeeDetail, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) Update(ctx context.Context, a *domain.Attendance) error { return nil }
+func (m *scanMockAttendanceRepo) GetSummaryByStudentAndSchedule(ctx context.Context, studentID, scheduleID uuid.UUID) (map[domain.AttendanceStatus]int, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID) (*domain.ClassAttendanceRecap, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) MarkPermission(ctx context.Context, sessionID, studentID, lecturerID uuid.UUID, status domain.AttendanceStatus, notes string) error {
+	return nil
+}
+func (m *scanMockAttendanceRepo) GetPermissionsByLecturer(ctx context.Context, lecturerID uuid.UUID, pendingOnly bool) ([]*domain.PermissionApprovalItem, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) ApprovePermission(ctx context.Context, attendanceID, lecturerID uuid.UUID, approved bool, notes string) error {
+	return nil
+}
+func (m *scanMockAttendanceRepo) SubmitPermissionRequest(ctx context.Context, sessionID, studentID uuid.UUID, status domain.AttendanceStatus, notes string, attachmentURL *string) (*domain.Attendance, error) {
+	return nil, nil
+}
+func (m *scanMockAttendanceRepo) AutoMarkAlpa(ctx context.Context, sessionID, scheduleID uuid.UUID) error {
+	return nil
+}
+func (m *scanMockAttendanceRepo) FindHistoryByStudentID(ctx context.Context, studentID uuid.UUID) ([]*domain.StudentAttendanceHistoryItem, error) {
+	return nil, nil
+}
+
+type scanMockQRCache struct {
+	valid       bool
+	validateErr error
+	reseeded    string
+}
+
+func (m *scanMockQRCache) SetSeed(ctx context.Context, sessionID uuid.UUID, seed string) error {
+	m.reseeded = seed
+	return nil
+}
+func (m *scanMockQRCache) GetSeed(ctx context.Context, sessionID uuid.UUID) (string, error) {
+	return "", nil
+}
+func (m *scanMockQRCache) DeleteSeed(ctx context.Context, sessionID uuid.UUID) error { return nil }
+func (m *scanMockQRCache) ValidateToken(ctx context.Context, sessionID uuid.UUID, token string) (bool, error) {
+	return m.valid, m.validateErr
+}
+func (m *scanMockQRCache) GenerateCurrentToken(ctx context.Context, sessionID uuid.UUID) (string, int64, error) {
+	return "", 0, nil
+}
+
+type scanMockRoomRepo struct {
+	room *domain.Room
+}
+
+func (m *scanMockRoomRepo) Upsert(ctx context.Context, r *domain.Room) error { return nil }
+func (m *scanMockRoomRepo) FindByCode(ctx context.Context, roomCode string) (*domain.Room, error) {
+	return m.room, nil
+}
+func (m *scanMockRoomRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.Room, error) {
+	return m.room, nil
+}
+
+type scanMockSystemRepo struct {
+	locs []*domain.CampusLocation
+}
+
+func (m *scanMockSystemRepo) GetSystemStats(ctx context.Context) (*domain.SystemStats, error) {
+	return nil, nil
+}
+func (m *scanMockSystemRepo) GetAllStudyPrograms(ctx context.Context) ([]*domain.StudyProgramDetail, error) {
+	return nil, nil
+}
+func (m *scanMockSystemRepo) GetUsers(ctx context.Context, role *domain.UserRole, prodiID *uuid.UUID) ([]*domain.SystemUserItem, error) {
+	return nil, nil
+}
+func (m *scanMockSystemRepo) GetThemeSettings(ctx context.Context) (*domain.SystemThemeSettings, error) {
+	return nil, nil
+}
+func (m *scanMockSystemRepo) SaveThemeSettings(ctx context.Context, s *domain.SystemThemeSettings) error {
+	return nil
+}
+func (m *scanMockSystemRepo) GetCampusApiConfig(ctx context.Context) (*domain.CampusApiConfig, error) {
+	return nil, nil
+}
+func (m *scanMockSystemRepo) SaveCampusApiConfig(ctx context.Context, cfg *domain.CampusApiConfig) error {
+	return nil
+}
+func (m *scanMockSystemRepo) GetAllCampusLocations(ctx context.Context) ([]*domain.CampusLocation, error) {
+	return m.locs, nil
+}
+func (m *scanMockSystemRepo) GetActiveCampusLocations(ctx context.Context) ([]*domain.CampusLocation, error) {
+	return m.locs, nil
+}
+func (m *scanMockSystemRepo) CreateCampusLocation(ctx context.Context, loc *domain.CampusLocation) error {
+	return nil
+}
+func (m *scanMockSystemRepo) UpdateCampusLocation(ctx context.Context, loc *domain.CampusLocation) error {
+	return nil
+}
+func (m *scanMockSystemRepo) DeleteCampusLocation(ctx context.Context, id uuid.UUID) error {
+	return nil
+}
+
+func TestScanAttendancePipeline(t *testing.T) {
+	sessionID := uuid.New()
+	scheduleID := uuid.New()
+	roomID := uuid.New()
+	studentID := uuid.New()
+
+	openSession := &domain.ClassSession{
+		ID:         sessionID,
+		ScheduleID: scheduleID,
+		MeetingNo:  3,
+		QRSeed:     "valid-qr-seed-hex",
+		IsOpen:     true,
+		OpenedAt:   time.Now().Add(-5 * time.Minute),
+	}
+	sched := &domain.ClassSchedule{
+		ID:         scheduleID,
+		CourseCode: "IF203",
+		CourseName: "Algoritma dan Pemrograman",
+		RoomID:     roomID,
+	}
+	room := &domain.Room{
+		ID:           roomID,
+		Name:         "Lab Komputer 1",
+		Latitude:     5.193730,
+		Longitude:    96.787492,
+		RadiusMeters: 50,
+	}
+
+	t.Run("success with JSON QR payload unpack and enriched result", func(t *testing.T) {
+		attRepo := &scanMockAttendanceRepo{}
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			attRepo,
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			&scanMockSystemRepo{},
+			nil,
+		)
+
+		acc := 12.0
+		res, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: uuid.Nil, // unpacked from QR JSON
+			StudentID: studentID,
+			QRToken:   `{"session_id":"` + sessionID.String() + `","token":"valid-qr-seed-hex"}`,
+			DeviceID:  "device-1",
+			Latitude:  5.193730,
+			Longitude: 96.787492,
+			Accuracy:  &acc,
+		})
+		if err != nil {
+			t.Fatalf("expected scan success, got error: %v", err)
+		}
+		if res.Status != domain.StatusHadir {
+			t.Errorf("expected StatusHadir, got %s", res.Status)
+		}
+		if res.SessionID != sessionID || res.CourseCode != "IF203" || res.CourseName != "Algoritma dan Pemrograman" || res.RoomName != "Lab Komputer 1" || res.MeetingNo != 3 {
+			t.Errorf("unexpected course metadata: %+v", res)
+		}
+	})
+
+	t.Run("redis miss falls back to DB QRSeed and re-seeds cache", func(t *testing.T) {
+		qrCache := &scanMockQRCache{validateErr: errors.New("redis nil")}
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{},
+			qrCache,
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			&scanMockSystemRepo{},
+			nil,
+		)
+
+		res, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  5.193730,
+			Longitude: 96.787492,
+		})
+		if err != nil {
+			t.Fatalf("expected DB seed fallback to succeed, got %v", err)
+		}
+		if res.Status != domain.StatusHadir {
+			t.Errorf("expected StatusHadir, got %s", res.Status)
+		}
+		if qrCache.reseeded != "valid-qr-seed-hex" {
+			t.Errorf("expected Redis cache to be re-seeded, got %q", qrCache.reseeded)
+		}
+	})
+
+	t.Run("rejects zero coordinates as LOCATION_UNAVAILABLE", func(t *testing.T) {
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{},
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			&scanMockSystemRepo{},
+			nil,
+		)
+		_, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  0,
+			Longitude: 0,
+		})
+		if !errors.Is(err, domain.ErrLocationBad) {
+			t.Errorf("expected ErrLocationBad, got %v", err)
+		}
+	})
+
+	t.Run("rejects outside geofence when far from room and campus locations", func(t *testing.T) {
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{},
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			&scanMockSystemRepo{},
+			nil,
+		)
+		_, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  5.1801,
+			Longitude: 96.8378,
+		})
+		if !errors.Is(err, domain.ErrOutsideGeofence) {
+			t.Errorf("expected ErrOutsideGeofence, got %v", err)
+		}
+	})
+
+	t.Run("rejects duplicate scan with ErrAlreadySubmitted", func(t *testing.T) {
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{existing: &domain.Attendance{ID: uuid.New()}},
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			&scanMockSystemRepo{},
+			nil,
+		)
+		_, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  5.193730,
+			Longitude: 96.787492,
+		})
+		if !errors.Is(err, domain.ErrAlreadySubmitted) {
+			t.Errorf("expected ErrAlreadySubmitted, got %v", err)
+		}
+	})
 }

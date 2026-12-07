@@ -345,9 +345,9 @@ func (r *AttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID
 		return nil, fmt.Errorf("GetClassRecap.schedule: %w", err)
 	}
 
-	// 2. Get all meetings conducted
+	// 2. Get all meetings conducted (track whether each meeting session is still open)
 	meetingRows, err := r.db.Query(ctx, `
-		SELECT meeting_no FROM class_sessions WHERE schedule_id = $1 ORDER BY meeting_no ASC
+		SELECT meeting_no, is_open FROM class_sessions WHERE schedule_id = $1 ORDER BY meeting_no ASC
 	`, scheduleID)
 	if err != nil {
 		return nil, fmt.Errorf("GetClassRecap.meetings: %w", err)
@@ -355,10 +355,13 @@ func (r *AttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID
 	defer meetingRows.Close()
 
 	var meetings []int
+	meetingOpenMap := make(map[int]bool)
 	for meetingRows.Next() {
 		var m int
-		if err := meetingRows.Scan(&m); err == nil {
+		var isOpen bool
+		if err := meetingRows.Scan(&m, &isOpen); err == nil {
 			meetings = append(meetings, m)
+			meetingOpenMap[m] = isOpen
 		}
 	}
 
@@ -426,8 +429,11 @@ func (r *AttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID
 		}
 
 		stMap := studentAttMap[s.id]
+		closedMeetings := 0
 		for _, m := range meetings {
+			isOpen := meetingOpenMap[m]
 			if status, ok := stMap[m]; ok {
+				closedMeetings++
 				sr.MeetingStatuses[m] = status
 				switch status {
 				case domain.StatusHadir:
@@ -443,14 +449,16 @@ func (r *AttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID
 				case domain.StatusAlpa:
 					sr.AlpaCount++
 				}
-			} else {
+			} else if !isOpen {
+				// Only mark missing attendance as Alpa after the session is closed
+				closedMeetings++
 				sr.MeetingStatuses[m] = domain.StatusAlpa
 				sr.AlpaCount++
 			}
 		}
 
-		if totalSessions > 0 {
-			pct := float64(sr.TotalAttended) / float64(totalSessions) * 100.0
+		if closedMeetings > 0 {
+			pct := float64(sr.TotalAttended) / float64(closedMeetings) * 100.0
 			sr.Percentage = math.Round(pct*10) / 10
 		} else {
 			sr.Percentage = 100.0
@@ -465,6 +473,40 @@ func (r *AttendanceRepo) GetClassRecap(ctx context.Context, scheduleID uuid.UUID
 		Meetings:      meetings,
 		Students:      studentRecaps,
 	}, nil
+}
+
+// FindHistoryByStudentID returns recent attendance history records for a student.
+func (r *AttendanceRepo) FindHistoryByStudentID(ctx context.Context, studentID uuid.UUID) ([]*domain.StudentAttendanceHistoryItem, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT a.id, a.session_id, cs.schedule_id, csc.course_code, csc.course_name,
+		       rm.name AS room_name, cs.meeting_no, a.status, a.scanned_at,
+		       cs.session_date, a.distance_meters, a.notes
+		FROM attendances a
+		JOIN class_sessions cs ON a.session_id = cs.id
+		JOIN class_schedules csc ON cs.schedule_id = csc.id
+		JOIN rooms rm ON csc.room_id = rm.id
+		WHERE a.student_id = $1
+		ORDER BY COALESCE(a.scanned_at, a.created_at) DESC
+		LIMIT 100
+	`, studentID)
+	if err != nil {
+		return nil, fmt.Errorf("AttendanceRepo.FindHistoryByStudentID: %w", err)
+	}
+	defer rows.Close()
+
+	var items []*domain.StudentAttendanceHistoryItem
+	for rows.Next() {
+		item := &domain.StudentAttendanceHistoryItem{}
+		if err := rows.Scan(
+			&item.ID, &item.SessionID, &item.ScheduleID, &item.CourseCode, &item.CourseName,
+			&item.RoomName, &item.MeetingNo, &item.Status, &item.ScannedAt,
+			&item.SessionDate, &item.DistanceMeters, &item.Notes,
+		); err != nil {
+			return nil, fmt.Errorf("AttendanceRepo.FindHistoryByStudentID scan: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func scanAttendance(row pgx.Row) (*domain.Attendance, error) {

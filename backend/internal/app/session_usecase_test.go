@@ -115,6 +115,9 @@ func (m *mockAttendanceRepo) AutoMarkAlpa(ctx context.Context, sessionID, schedu
 	m.autoMarkedAlpaSessions = append(m.autoMarkedAlpaSessions, sessionID)
 	return nil
 }
+func (m *mockAttendanceRepo) FindHistoryByStudentID(ctx context.Context, studentID uuid.UUID) ([]*domain.StudentAttendanceHistoryItem, error) {
+	return nil, nil
+}
 
 type mockQRCache struct{}
 

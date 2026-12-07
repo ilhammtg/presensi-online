@@ -158,11 +158,12 @@ func main() {
 				dosen.POST("/permissions/:id/approve", sessionHandler.ApproveDosenPermission)
 			}
 
-			// Mahasiswa Schedules (jadwal kuliah berdasarkan KRS enrollment)
+			// Mahasiswa Schedules & Attendance History (berdasarkan KRS enrollment)
 			mahasiswa := protected.Group("/mahasiswa")
 			mahasiswa.Use(authmw.RequireRoles(domain.RoleMahasiswa))
 			{
 				mahasiswa.GET("/schedules", sessionHandler.GetMahasiswaSchedules)
+				mahasiswa.GET("/attendances", sessionHandler.GetMahasiswaAttendances)
 			}
 
 			// Schedules Details (Students, Sessions history, Recap)

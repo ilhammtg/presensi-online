@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -197,6 +198,7 @@ func (r *ClassScheduleRepo) FindByLecturerWithDetails(ctx context.Context, lectu
 			to_char(cs.end_time, 'HH24:MI') AS end_time_str,
 			(SELECT COUNT(*) FROM study_plans sp WHERE sp.schedule_id = cs.id AND sp.status = 'active') AS enrolled_count,
 			sess.id AS active_session_id,
+			sess.meeting_no AS active_meeting_no,
 			COALESCE((SELECT MAX(csess.meeting_no) FROM class_sessions csess WHERE csess.schedule_id = cs.id), 0) + 1 AS next_meeting_no
 		FROM class_schedules cs
 		JOIN users l ON cs.lecturer_id = l.id
@@ -219,11 +221,12 @@ func (r *ClassScheduleRepo) FindByLecturerWithDetails(ctx context.Context, lectu
 	for rows.Next() {
 		d := &domain.ClassScheduleDetail{}
 		var activeSessID *uuid.UUID
+		var activeMeetingNo *int
 		err := rows.Scan(
 			&d.ID, &d.CourseCode, &d.CourseName, &d.AcademicYear, &d.SemesterType,
 			&d.LecturerID, &d.LecturerName, &d.RoomID, &d.RoomName, &d.BuildingName,
 			&d.DayOfWeek, &d.StartTime, &d.EndTime,
-			&d.EnrolledCount, &activeSessID, &d.NextMeetingNo,
+			&d.EnrolledCount, &activeSessID, &activeMeetingNo, &d.NextMeetingNo,
 		)
 		if err != nil {
 			return nil, err
@@ -235,6 +238,7 @@ func (r *ClassScheduleRepo) FindByLecturerWithDetails(ctx context.Context, lectu
 		if activeSessID != nil {
 			d.HasActiveSession = true
 			d.ActiveSessionID = activeSessID
+			d.ActiveMeetingNo = activeMeetingNo
 		}
 
 		list = append(list, d)
@@ -256,13 +260,17 @@ func (r *ClassScheduleRepo) FindByStudentWithDetails(ctx context.Context, studen
 			to_char(cs.end_time, 'HH24:MI') AS end_time_str,
 			(SELECT COUNT(*) FROM study_plans sp2 WHERE sp2.schedule_id = cs.id AND sp2.status = 'active') AS enrolled_count,
 			sess.id AS active_session_id,
-			COALESCE((SELECT MAX(csess.meeting_no) FROM class_sessions csess WHERE csess.schedule_id = cs.id), 0) + 1 AS next_meeting_no
+			sess.meeting_no AS active_meeting_no,
+			COALESCE((SELECT MAX(csess.meeting_no) FROM class_sessions csess WHERE csess.schedule_id = cs.id), 0) + 1 AS next_meeting_no,
+			my_att.status::text AS my_attendance_status,
+			my_att.scanned_at AS my_scanned_at
 		FROM study_plans sp
 		JOIN class_schedules cs ON sp.schedule_id = cs.id
 		JOIN users l ON cs.lecturer_id = l.id
 		JOIN rooms r ON cs.room_id = r.id
 		JOIN buildings b ON r.building_id = b.id
 		LEFT JOIN class_sessions sess ON sess.schedule_id = cs.id AND sess.is_open = TRUE
+		LEFT JOIN attendances my_att ON my_att.session_id = sess.id AND my_att.student_id = $1
 		WHERE sp.student_id = $1 AND sp.status = 'active'
 		  AND cs.is_active = TRUE AND cs.deleted_at IS NULL
 		ORDER BY cs.day_of_week ASC, cs.start_time ASC
@@ -280,11 +288,15 @@ func (r *ClassScheduleRepo) FindByStudentWithDetails(ctx context.Context, studen
 	for rows.Next() {
 		d := &domain.ClassScheduleDetail{}
 		var activeSessID *uuid.UUID
+		var activeMeetingNo *int
+		var myAttStatus *string
+		var myScannedAt *time.Time
 		err := rows.Scan(
 			&d.ID, &d.CourseCode, &d.CourseName, &d.AcademicYear, &d.SemesterType,
 			&d.LecturerID, &d.LecturerName, &d.RoomID, &d.RoomName, &d.BuildingName,
 			&d.DayOfWeek, &d.StartTime, &d.EndTime,
-			&d.EnrolledCount, &activeSessID, &d.NextMeetingNo,
+			&d.EnrolledCount, &activeSessID, &activeMeetingNo, &d.NextMeetingNo,
+			&myAttStatus, &myScannedAt,
 		)
 		if err != nil {
 			return nil, err
@@ -296,7 +308,13 @@ func (r *ClassScheduleRepo) FindByStudentWithDetails(ctx context.Context, studen
 		if activeSessID != nil {
 			d.HasActiveSession = true
 			d.ActiveSessionID = activeSessID
+			d.ActiveMeetingNo = activeMeetingNo
 		}
+		if myAttStatus != nil {
+			st := domain.AttendanceStatus(*myAttStatus)
+			d.MyAttendanceStatus = &st
+		}
+		d.MyScannedAt = myScannedAt
 
 		list = append(list, d)
 	}

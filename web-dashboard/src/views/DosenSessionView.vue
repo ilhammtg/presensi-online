@@ -159,7 +159,7 @@
           <button 
             class="detail-tab-btn" 
             :class="{ 'active': activeTab === 'rekap' }"
-            @click="activeTab = 'rekap'"
+            @click="activeTab = 'rekap'; handleRefreshRecapSilent()"
           >
             <i class="fas fa-chart-bar"></i>
             <span>Rekapitulasi Presensi Semester</span>
@@ -1021,7 +1021,10 @@ onMounted(async () => {
   pageError.value = ''
   window.addEventListener('keydown', handleKeyDown)
 
-  // 0. Jadwal dosen dimuat di bawah
+  // Start clock ticker for live remaining countdown regardless of early returns
+  clockTicker = setInterval(() => {
+    nowTime.value = Date.now()
+  }, 1000)
 
   // 1. Fetch lecturer schedules
   const scheds = await session.fetchDosenSchedules()
@@ -1055,11 +1058,6 @@ onMounted(async () => {
       return
     }
   }
-
-  // Start clock ticker for live remaining countdown
-  clockTicker = setInterval(() => {
-    nowTime.value = Date.now()
-  }, 1000)
 
   // Default select today's schedule if available
   const todaySched = scheds.find(s => s.is_today)
@@ -1205,6 +1203,12 @@ async function handleRefreshRecap() {
   }
 }
 
+async function handleRefreshRecapSilent() {
+  if (selectedSchedule.value) {
+    await session.fetchScheduleDetails(selectedSchedule.value.id)
+  }
+}
+
 // handleApprovalAction dihapus — pengajuan izin via aplikasi tidak digunakan
 
 function openAttachmentPreview(url) {
@@ -1341,7 +1345,8 @@ function getRecapBadgeClass(status) {
   if (status === 'terlambat') return 'recap-t'
   if (status === 'izin') return 'recap-i'
   if (status === 'sakit') return 'recap-s'
-  return 'recap-a'
+  if (status === 'alpa') return 'recap-a'
+  return 'recap-pending'
 }
 
 function getStatusLetter(status) {
@@ -1349,7 +1354,8 @@ function getStatusLetter(status) {
   if (status === 'terlambat') return 'T'
   if (status === 'izin') return 'I'
   if (status === 'sakit') return 'S'
-  return 'A'
+  if (status === 'alpa') return 'A'
+  return '-'
 }
 
 function getPctClass(pct) {
@@ -2164,6 +2170,7 @@ function formatTime(iso) {
 .recap-i { background-color: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
 .recap-s { background-color: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
 .recap-a { background-color: var(--status-danger-bg); color: var(--status-danger-text); border: 1px solid var(--status-danger-border); }
+.recap-pending { background-color: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; }
 
 .pct-chip {
   padding: 2px 8px;

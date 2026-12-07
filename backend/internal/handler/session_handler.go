@@ -208,11 +208,15 @@ func (h *SessionHandler) GetActiveSession(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	role, _ := authmw.GetUserRole(c)
+	resp := gin.H{
 		"session":            session,
-		"current_qr_token":   token,
 		"expires_in_seconds": remaining,
-	})
+	}
+	if role != domain.RoleMahasiswa {
+		resp["current_qr_token"] = token
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // GetDosenSchedules handles GET /v1/dosen/schedules.
@@ -251,6 +255,29 @@ func (h *SessionHandler) GetMahasiswaSchedules(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"schedules": schedules,
+	})
+}
+
+// GetMahasiswaAttendances handles GET /v1/mahasiswa/attendances.
+// Returns recent attendance history records for the authenticated mahasiswa.
+func (h *SessionHandler) GetMahasiswaAttendances(c *gin.Context) {
+	studentID, ok := authmw.GetUserID(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	records, err := h.sessionUC.GetStudentAttendanceHistory(c.Request.Context(), studentID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if records == nil {
+		records = []*domain.StudentAttendanceHistoryItem{}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"records": records,
 	})
 }
 

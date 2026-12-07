@@ -31,9 +31,15 @@ type ScanAttendanceRequest struct {
 // ScanAttendanceResult is returned to the handler after the pipeline runs.
 type ScanAttendanceResult struct {
 	AttendanceID uuid.UUID               `json:"attendance_id"`
+	SessionID    uuid.UUID               `json:"session_id"`
 	Status       domain.AttendanceStatus `json:"status"`
 	ScannedAt    time.Time               `json:"scanned_at"`
 	Distance     float64                 `json:"distance_meters"`
+	ScheduleID   uuid.UUID               `json:"schedule_id"`
+	CourseCode   string                  `json:"course_code"`
+	CourseName   string                  `json:"course_name"`
+	RoomName     string                  `json:"room_name"`
+	MeetingNo    int                     `json:"meeting_no"`
 }
 
 // OverrideAttendanceRequest contains the parameters for a lecturer overriding attendance status.
@@ -107,11 +113,14 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		}
 	}
 	req.QRToken = cleanToken
-	if req.QRToken == "" {
+	if req.QRToken == "" || req.SessionID == uuid.Nil {
 		return nil, domain.ErrQRInvalid
 	}
 
-	// ─── Step 0B: Validasi Akurasi GPS (jika ada) ───────────────────────────
+	// ─── Step 0B: Validasi Koordinat & Akurasi GPS ───────────────────────────
+	if req.Latitude == 0 && req.Longitude == 0 {
+		return nil, domain.ErrLocationBad
+	}
 	if req.Accuracy != nil && (*req.Accuracy > 200 || *req.Accuracy <= 0) {
 		return nil, domain.ErrLocationBad
 	}
@@ -125,9 +134,16 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		return nil, domain.ErrSessionClosed
 	}
 
-	// ─── Step 2: Validate Rolling QR Token (TOTP via Redis) ──────────────────
+	// ─── Step 2: Validate Rolling QR Token (TOTP via Redis, with DB seed fallback) ─
 	valid, err := uc.qrCache.ValidateToken(ctx, req.SessionID, req.QRToken)
-	if err != nil || !valid {
+	if err != nil {
+		if session.QRSeed != "" && strings.EqualFold(strings.TrimSpace(req.QRToken), strings.TrimSpace(session.QRSeed)) {
+			valid = true
+			_ = uc.qrCache.SetSeed(ctx, session.ID, session.QRSeed)
+		} else {
+			return nil, domain.ErrQRExpired
+		}
+	} else if !valid {
 		return nil, domain.ErrQRExpired
 	}
 
@@ -230,9 +246,15 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 
 	return &ScanAttendanceResult{
 		AttendanceID: attendance.ID,
+		SessionID:    session.ID,
 		Status:       status,
 		ScannedAt:    scannedAt,
 		Distance:     distance,
+		ScheduleID:   schedule.ID,
+		CourseCode:   schedule.CourseCode,
+		CourseName:   schedule.CourseName,
+		RoomName:     room.Name,
+		MeetingNo:    session.MeetingNo,
 	}, nil
 }
 

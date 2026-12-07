@@ -27,11 +27,11 @@ func NewAttendanceHandler(attendanceUC *app.AttendanceUseCase) *AttendanceHandle
 
 // ScanRequest is the JSON body for the scan endpoint.
 type ScanRequest struct {
-	SessionID string   `json:"session_id" binding:"required,uuid"`
+	SessionID string   `json:"session_id"`
 	QRToken   string   `json:"qr_token" binding:"required"`
 	DeviceID  string   `json:"device_id" binding:"required"`
-	Latitude  float64  `json:"latitude" binding:"required"`
-	Longitude float64  `json:"longitude" binding:"required"`
+	Latitude  *float64 `json:"latitude" binding:"required"`
+	Longitude *float64 `json:"longitude" binding:"required"`
 	Accuracy  *float64 `json:"accuracy"`
 }
 
@@ -58,14 +58,18 @@ func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 		return
 	}
 
-	sessionID, err := uuid.Parse(req.SessionID)
-	if err != nil {
-		log.Printf("[SCAN_REJECTED] student_id=%s error_code=QR_INVALID reason=\"invalid session_id: %s\"\n", studentID, req.SessionID)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":      "invalid session_id",
-			"error_code": "QR_INVALID",
-		})
-		return
+	var sessionID uuid.UUID
+	if req.SessionID != "" {
+		var err error
+		sessionID, err = uuid.Parse(req.SessionID)
+		if err != nil {
+			log.Printf("[SCAN_REJECTED] student_id=%s error_code=QR_INVALID reason=\"invalid session_id: %s\"\n", studentID, req.SessionID)
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      "invalid session_id",
+				"error_code": "QR_INVALID",
+			})
+			return
+		}
 	}
 
 	ucReq := app.ScanAttendanceRequest{
@@ -73,8 +77,8 @@ func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 		StudentID: studentID,
 		QRToken:   req.QRToken,
 		DeviceID:  req.DeviceID,
-		Latitude:  req.Latitude,
-		Longitude: req.Longitude,
+		Latitude:  *req.Latitude,
+		Longitude: *req.Longitude,
 		Accuracy:  req.Accuracy,
 	}
 
@@ -103,14 +107,20 @@ func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 	}
 
 	log.Printf("[SCAN_SUCCESS] session_id=%s student_id=%s status=%s distance=%.1fm\n",
-		sessionID, studentID, result.Status, result.Distance)
+		result.SessionID, studentID, result.Status, result.Distance)
 
 	c.JSON(http.StatusOK, gin.H{
 		"message":         "presensi berhasil dicatat",
 		"attendance_id":   result.AttendanceID,
+		"session_id":      result.SessionID,
 		"status":          result.Status,
 		"scanned_at":      result.ScannedAt,
 		"distance_meters": result.Distance,
+		"schedule_id":     result.ScheduleID,
+		"course_code":     result.CourseCode,
+		"course_name":     result.CourseName,
+		"room_name":       result.RoomName,
+		"meeting_no":      result.MeetingNo,
 	})
 }
 

@@ -289,6 +289,11 @@ func (uc *SessionUseCase) GetMahasiswaSchedules(ctx context.Context, studentID u
 	return uc.scheduleRepo.FindByStudentWithDetails(ctx, studentID)
 }
 
+// GetStudentAttendanceHistory returns recent attendance history records for a student.
+func (uc *SessionUseCase) GetStudentAttendanceHistory(ctx context.Context, studentID uuid.UUID) ([]*domain.StudentAttendanceHistoryItem, error) {
+	return uc.attendanceRepo.FindHistoryByStudentID(ctx, studentID)
+}
+
 // GetEnrolledStudents returns all students enrolled in a class schedule.
 func (uc *SessionUseCase) GetEnrolledStudents(ctx context.Context, scheduleID uuid.UUID) ([]*domain.EnrolledStudent, error) {
 	return uc.studyPlanRepo.FindEnrolledStudentsByScheduleID(ctx, scheduleID)
@@ -412,7 +417,12 @@ func (uc *SessionUseCase) GetCurrentQR(ctx context.Context, sessionID uuid.UUID)
 		uc.mu.Unlock()
 	}
 
-	return uc.qrCache.GenerateCurrentToken(ctx, sessionID)
+	token, remaining, err := uc.qrCache.GenerateCurrentToken(ctx, sessionID)
+	if err != nil && session.QRSeed != "" {
+		_ = uc.qrCache.SetSeed(ctx, session.ID, session.QRSeed)
+		token, remaining, err = uc.qrCache.GenerateCurrentToken(ctx, sessionID)
+	}
+	return token, remaining, err
 }
 
 // GetActiveSessionBySchedule retrieves the currently open session for a schedule, if any.
@@ -428,7 +438,11 @@ func (uc *SessionUseCase) GetActiveSessionBySchedule(ctx context.Context, schedu
 		return nil, "", 0, nil
 	}
 
-	token, remaining, _ := uc.qrCache.GenerateCurrentToken(ctx, session.ID)
+	token, remaining, err := uc.qrCache.GenerateCurrentToken(ctx, session.ID)
+	if err != nil && session.QRSeed != "" {
+		_ = uc.qrCache.SetSeed(ctx, session.ID, session.QRSeed)
+		token, remaining, _ = uc.qrCache.GenerateCurrentToken(ctx, session.ID)
+	}
 	return session, token, remaining, nil
 }
 

@@ -170,7 +170,7 @@ type ClassSession struct {
 	ScheduleID      uuid.UUID  `json:"schedule_id"`
 	MeetingNo       int        `json:"meeting_no"`
 	SessionDate     time.Time  `json:"session_date"`
-	QRSeed          string     `json:"qr_seed"`
+	QRSeed          string     `json:"-"`
 	IsOpen          bool       `json:"is_open"`
 	OpenedAt        time.Time  `json:"opened_at"`
 	ClosedAt        *time.Time `json:"closed_at"`
@@ -240,26 +240,45 @@ type PermissionApprovalItem struct {
 
 // ClassScheduleDetail represents a schedule enriched with room, building, student count, and active session status.
 type ClassScheduleDetail struct {
-	ID               uuid.UUID  `json:"id"`
-	CourseCode       string     `json:"course_code"`
-	CourseName       string     `json:"course_name"`
-	ClassUnit        string     `json:"class_unit"`
-	AcademicYear     string     `json:"academic_year"`
-	SemesterType     int        `json:"semester_type"`
-	LecturerID       uuid.UUID  `json:"lecturer_id"`
-	LecturerName     string     `json:"lecturer_name"`
-	RoomID           uuid.UUID  `json:"room_id"`
-	RoomName         string     `json:"room_name"`
-	BuildingName     string     `json:"building_name"`
-	DayOfWeek        int        `json:"day_of_week"`
-	DayName          string     `json:"day_name"`
-	StartTime        string     `json:"start_time"`
-	EndTime          string     `json:"end_time"`
-	IsToday          bool       `json:"is_today"`
-	EnrolledCount    int        `json:"enrolled_count"`
-	HasActiveSession bool       `json:"has_active_session"`
-	ActiveSessionID  *uuid.UUID `json:"active_session_id,omitempty"`
-	NextMeetingNo    int        `json:"next_meeting_no"`
+	ID                 uuid.UUID         `json:"id"`
+	CourseCode         string            `json:"course_code"`
+	CourseName         string            `json:"course_name"`
+	ClassUnit          string            `json:"class_unit"`
+	AcademicYear       string            `json:"academic_year"`
+	SemesterType       int               `json:"semester_type"`
+	LecturerID         uuid.UUID         `json:"lecturer_id"`
+	LecturerName       string            `json:"lecturer_name"`
+	RoomID             uuid.UUID         `json:"room_id"`
+	RoomName           string            `json:"room_name"`
+	BuildingName       string            `json:"building_name"`
+	DayOfWeek          int               `json:"day_of_week"`
+	DayName            string            `json:"day_name"`
+	StartTime          string            `json:"start_time"`
+	EndTime            string            `json:"end_time"`
+	IsToday            bool              `json:"is_today"`
+	EnrolledCount      int               `json:"enrolled_count"`
+	HasActiveSession   bool              `json:"has_active_session"`
+	ActiveSessionID    *uuid.UUID        `json:"active_session_id,omitempty"`
+	ActiveMeetingNo    *int              `json:"active_meeting_no,omitempty"`
+	NextMeetingNo      int               `json:"next_meeting_no"`
+	MyAttendanceStatus *AttendanceStatus `json:"my_attendance_status,omitempty"`
+	MyScannedAt        *time.Time        `json:"my_scanned_at,omitempty"`
+}
+
+// StudentAttendanceHistoryItem represents a student's attendance history record.
+type StudentAttendanceHistoryItem struct {
+	ID             uuid.UUID        `json:"id"`
+	SessionID      uuid.UUID        `json:"session_id"`
+	ScheduleID     uuid.UUID        `json:"schedule_id"`
+	CourseCode     string           `json:"course_code"`
+	CourseName     string           `json:"course_name"`
+	RoomName       string           `json:"room_name"`
+	MeetingNo      int              `json:"meeting_no"`
+	Status         AttendanceStatus `json:"status"`
+	ScannedAt      *time.Time       `json:"scanned_at"`
+	SessionDate    time.Time        `json:"session_date"`
+	DistanceMeters *float64         `json:"distance_meters,omitempty"`
+	Notes          *string          `json:"notes,omitempty"`
 }
 
 // EnrolledStudent represents a student taking this class schedule (KRS).

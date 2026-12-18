@@ -53,7 +53,19 @@ func (h *WSHandler) ServeWS(c *gin.Context) {
 		roomIDStr = c.Query("schedule_id")
 	}
 	if roomIDStr == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "missing session_id or schedule_id"})
+		if userRoomStr := c.Query("user_id"); userRoomStr != "" {
+			parsedUserID, err := uuid.Parse(userRoomStr)
+			if err != nil || parsedUserID != claims.UserID {
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden notification channel"})
+				return
+			}
+			roomIDStr = parsedUserID.String()
+		} else if c.Query("channel") == "notifications" {
+			roomIDStr = claims.UserID.String()
+		}
+	}
+	if roomIDStr == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing session_id, schedule_id, or channel"})
 		return
 	}
 

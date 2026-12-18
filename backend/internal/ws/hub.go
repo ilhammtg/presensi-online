@@ -22,6 +22,7 @@ const (
 	EventSessionClosed      EventType = "SESSION_CLOSED"
 	EventQRRefreshed        EventType = "QR_REFRESHED"
 	EventAttendanceRecorded EventType = "ATTENDANCE_RECORDED"
+	EventNotification       EventType = "NOTIFICATION"
 )
 
 // Event is the message broadcasted over WebSocket.
@@ -177,6 +178,18 @@ func (h *Hub) BroadcastSessionClosed(roomID, sessionID uuid.UUID) {
 		Payload: map[string]interface{}{
 			"session_id": sessionID,
 		},
+		Timestamp: time.Now().Unix(),
+	})
+}
+
+// BroadcastNotification pushes a real-time NOTIFICATION event to a user's personal room.
+func (h *Hub) BroadcastNotification(userID uuid.UUID, notif *domain.Notification) {
+	if notif == nil {
+		return
+	}
+	h.BroadcastToRoom(userID, Event{
+		Type:      EventNotification,
+		Payload:   notif,
 		Timestamp: time.Now().Unix(),
 	})
 }

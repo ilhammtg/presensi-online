@@ -130,6 +130,17 @@ type SystemAdminRepository interface {
 	DeleteCampusLocation(ctx context.Context, id uuid.UUID) error
 }
 
+// NotificationRepository defines persistence operations for user notifications and device tokens.
+type NotificationRepository interface {
+	Create(ctx context.Context, n *Notification) error
+	CreateBulk(ctx context.Context, notifications []*Notification) error
+	FindByUserID(ctx context.Context, userID uuid.UUID, unreadOnly bool, limit int) ([]*Notification, error)
+	CountUnread(ctx context.Context, userID uuid.UUID) (int, error)
+	MarkAsRead(ctx context.Context, id, userID uuid.UUID) error
+	MarkAllAsRead(ctx context.Context, userID uuid.UUID) error
+	UpsertPushToken(ctx context.Context, userID uuid.UUID, token, platform string) error
+}
+
 // ─────────────────────────── CACHE INTERFACES ───────────────────────────
 
 // QRTokenCache defines the Redis interface for rolling QR token management.

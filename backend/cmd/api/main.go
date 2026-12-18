@@ -66,6 +66,7 @@ func main() {
 	roomRepo := postgres.NewRoomRepo(pgPool)
 	prodiRepo := postgres.NewProdiRepo(pgPool)
 	systemRepo := postgres.NewSystemRepo(pgPool)
+	notifRepo := postgres.NewNotificationRepo(pgPool)
 
 	qrCache := redisrepo.NewQRTokenCacheRepo(redisClient, cfg.QR.TOTPPeriodSeconds)
 	sessionCache := redisrepo.NewSessionCacheRepo(redisClient)
@@ -76,6 +77,7 @@ func main() {
 
 	// ─── Services & Use Cases ─────────────────────────────────────────────────
 	jwtSvc := authmw.NewJWTService(cfg.JWT.Secret, cfg.JWT.AccessTTLMins, cfg.JWT.RefreshTTLDays)
+	notifUC := app.NewNotificationUseCase(notifRepo, hub)
 
 	sessionUC := app.NewSessionUseCase(
 		sessionRepo,
@@ -87,6 +89,7 @@ func main() {
 		hub,
 		cfg.QR.TOTPPeriodSeconds,
 	)
+	sessionUC.SetNotificationUseCase(notifUC)
 
 	// Start background worker to automatically close expired sessions and mark unattended students as alpa
 	sessionUC.StartAutoCloseWorker(ctx, 1*time.Minute)
@@ -101,6 +104,7 @@ func main() {
 		systemRepo,
 		hub,
 	)
+	attendanceUC.SetNotificationUseCase(notifUC)
 
 	// ─── Handlers ─────────────────────────────────────────────────────────────
 	authHandler := handler.NewAuthHandler(userRepo, jwtSvc)
@@ -108,6 +112,7 @@ func main() {
 	attendanceHandler := handler.NewAttendanceHandler(attendanceUC)
 	prodiHandler := handler.NewProdiHandler(prodiRepo, userRepo, systemRepo)
 	systemHandler := handler.NewSystemHandler(systemRepo)
+	notifHandler := handler.NewNotificationHandler(notifUC)
 	wsHandler := handler.NewWSHandler(hub, jwtSvc)
 
 	// ─── Router ───────────────────────────────────────────────────────────────
@@ -196,6 +201,15 @@ func main() {
 			attendances := protected.Group("/attendances")
 			{
 				attendances.PATCH("/:id", authmw.RequireRoles(domain.RoleDosen, domain.RoleAdminProdi), attendanceHandler.OverrideAttendance)
+			}
+
+			// Notifications (All authenticated mobile & web users)
+			notifications := protected.Group("/notifications")
+			{
+				notifications.GET("", notifHandler.ListNotifications)
+				notifications.PATCH("/:id/read", notifHandler.MarkAsRead)
+				notifications.POST("/read-all", notifHandler.MarkAllAsRead)
+				notifications.POST("/device-token", notifHandler.RegisterPushToken)
 			}
 
 			// Program Study Monitoring (Admin Prodi & Superadmin)

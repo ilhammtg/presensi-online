@@ -193,6 +193,7 @@ func (r *ClassScheduleRepo) FindByLecturerWithDetails(ctx context.Context, lectu
 		SELECT 
 			cs.id, cs.course_code, cs.course_name, cs.academic_year, cs.semester_type,
 			cs.lecturer_id, l.name AS lecturer_name, cs.room_id, r.name AS room_name, b.name AS building_name,
+			r.latitude, r.longitude, r.radius_meters,
 			cs.day_of_week, 
 			to_char(cs.start_time, 'HH24:MI') AS start_time_str,
 			to_char(cs.end_time, 'HH24:MI') AS end_time_str,
@@ -225,6 +226,7 @@ func (r *ClassScheduleRepo) FindByLecturerWithDetails(ctx context.Context, lectu
 		err := rows.Scan(
 			&d.ID, &d.CourseCode, &d.CourseName, &d.AcademicYear, &d.SemesterType,
 			&d.LecturerID, &d.LecturerName, &d.RoomID, &d.RoomName, &d.BuildingName,
+			&d.RoomLatitude, &d.RoomLongitude, &d.RoomRadiusMeters,
 			&d.DayOfWeek, &d.StartTime, &d.EndTime,
 			&d.EnrolledCount, &activeSessID, &activeMeetingNo, &d.NextMeetingNo,
 		)
@@ -255,6 +257,7 @@ func (r *ClassScheduleRepo) FindByStudentWithDetails(ctx context.Context, studen
 		SELECT 
 			cs.id, cs.course_code, cs.course_name, cs.academic_year, cs.semester_type,
 			cs.lecturer_id, l.name AS lecturer_name, cs.room_id, r.name AS room_name, b.name AS building_name,
+			r.latitude, r.longitude, r.radius_meters,
 			cs.day_of_week,
 			to_char(cs.start_time, 'HH24:MI') AS start_time_str,
 			to_char(cs.end_time, 'HH24:MI') AS end_time_str,
@@ -294,6 +297,7 @@ func (r *ClassScheduleRepo) FindByStudentWithDetails(ctx context.Context, studen
 		err := rows.Scan(
 			&d.ID, &d.CourseCode, &d.CourseName, &d.AcademicYear, &d.SemesterType,
 			&d.LecturerID, &d.LecturerName, &d.RoomID, &d.RoomName, &d.BuildingName,
+			&d.RoomLatitude, &d.RoomLongitude, &d.RoomRadiusMeters,
 			&d.DayOfWeek, &d.StartTime, &d.EndTime,
 			&d.EnrolledCount, &activeSessID, &activeMeetingNo, &d.NextMeetingNo,
 			&myAttStatus, &myScannedAt,

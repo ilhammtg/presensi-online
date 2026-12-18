@@ -305,6 +305,7 @@ func (m *scanMockRoomRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.
 
 type scanMockSystemRepo struct {
 	locs []*domain.CampusLocation
+	cfg  *domain.CampusApiConfig
 }
 
 func (m *scanMockSystemRepo) GetSystemStats(ctx context.Context) (*domain.SystemStats, error) {
@@ -323,7 +324,7 @@ func (m *scanMockSystemRepo) SaveThemeSettings(ctx context.Context, s *domain.Sy
 	return nil
 }
 func (m *scanMockSystemRepo) GetCampusApiConfig(ctx context.Context) (*domain.CampusApiConfig, error) {
-	return nil, nil
+	return m.cfg, nil
 }
 func (m *scanMockSystemRepo) SaveCampusApiConfig(ctx context.Context, cfg *domain.CampusApiConfig) error {
 	return nil
@@ -507,6 +508,93 @@ func TestScanAttendancePipeline(t *testing.T) {
 		})
 		if !errors.Is(err, domain.ErrAlreadySubmitted) {
 			t.Errorf("expected ErrAlreadySubmitted, got %v", err)
+		}
+	})
+
+	t.Run("matches closest active campus location across multiple DB radius points", func(t *testing.T) {
+		sysRepo := &scanMockSystemRepo{
+			cfg: &domain.CampusApiConfig{GeofenceMode: "CAMPUS_AND_ROOM"},
+			locs: []*domain.CampusLocation{
+				{
+					ID:           uuid.New(),
+					Name:         "Gedung A",
+					Latitude:     5.190000,
+					Longitude:    96.780000,
+					RadiusMeters: 60,
+					IsActive:     true,
+				},
+				{
+					ID:           uuid.New(),
+					Name:         "Gedung FIKOM",
+					Latitude:     5.200000,
+					Longitude:    96.790000,
+					RadiusMeters: 100,
+					IsActive:     true,
+				},
+			},
+		}
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{},
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			sysRepo,
+			nil,
+		)
+
+		res, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  5.200050,
+			Longitude: 96.790050,
+		})
+		if err != nil {
+			t.Fatalf("expected multi-point campus location match to succeed, got: %v", err)
+		}
+		if res.MatchedLocation != "Gedung FIKOM" {
+			t.Errorf("expected MatchedLocation 'Gedung FIKOM', got %q", res.MatchedLocation)
+		}
+	})
+
+	t.Run("ROOM_ONLY mode ignores campus_locations when room coordinates exist", func(t *testing.T) {
+		sysRepo := &scanMockSystemRepo{
+			cfg: &domain.CampusApiConfig{GeofenceMode: "ROOM_ONLY"},
+			locs: []*domain.CampusLocation{
+				{
+					ID:           uuid.New(),
+					Name:         "Gedung FIKOM",
+					Latitude:     5.200000,
+					Longitude:    96.790000,
+					RadiusMeters: 150,
+					IsActive:     true,
+				},
+			},
+		}
+		uc := NewAttendanceUseCase(
+			&scanMockSessionRepo{session: openSession},
+			&mockStudyPlanRepo{enrolled: true},
+			&scanMockAttendanceRepo{},
+			&scanMockQRCache{valid: true},
+			&mockScheduleRepo{schedule: sched},
+			&scanMockRoomRepo{room: room},
+			sysRepo,
+			nil,
+		)
+
+		_, err := uc.ScanAttendance(context.Background(), ScanAttendanceRequest{
+			SessionID: sessionID,
+			StudentID: studentID,
+			QRToken:   "valid-qr-seed-hex",
+			DeviceID:  "device-1",
+			Latitude:  5.200000,
+			Longitude: 96.790000,
+		})
+		if !errors.Is(err, domain.ErrOutsideGeofence) {
+			t.Errorf("expected ErrOutsideGeofence in ROOM_ONLY mode, got %v", err)
 		}
 	})
 }

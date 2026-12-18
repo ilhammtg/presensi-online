@@ -251,6 +251,9 @@ type ClassScheduleDetail struct {
 	RoomID             uuid.UUID         `json:"room_id"`
 	RoomName           string            `json:"room_name"`
 	BuildingName       string            `json:"building_name"`
+	RoomLatitude       float64           `json:"room_latitude"`
+	RoomLongitude      float64           `json:"room_longitude"`
+	RoomRadiusMeters   int               `json:"room_radius_meters"`
 	DayOfWeek          int               `json:"day_of_week"`
 	DayName            string            `json:"day_name"`
 	StartTime          string            `json:"start_time"`
@@ -478,6 +481,27 @@ type ProdiLiveClassItem struct {
 	ClosedAt         *time.Time `json:"closed_at,omitempty"`
 }
 
+// Notification represents a push/in-app notification for a user.
+type Notification struct {
+	ID        uuid.UUID              `json:"id"`
+	UserID    uuid.UUID              `json:"user_id"`
+	Title     string                 `json:"title"`
+	Body      string                 `json:"body"`
+	Type      string                 `json:"type"`
+	Data      map[string]interface{} `json:"data,omitempty"`
+	IsRead    bool                   `json:"is_read"`
+	CreatedAt time.Time              `json:"created_at"`
+}
+
+// UserPushToken stores a mobile device push token for a user.
+type UserPushToken struct {
+	ID        uuid.UUID `json:"id"`
+	UserID    uuid.UUID `json:"user_id"`
+	Token     string    `json:"token"`
+	Platform  string    `json:"platform"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // ─────────────────────────── ERRORS ───────────────────────────
 
 // DomainError represents a business logic error with an HTTP-friendly code and error code string.
@@ -488,6 +512,18 @@ type DomainError struct {
 }
 
 func (e *DomainError) Error() string { return e.Message }
+
+// Is allows errors.Is matching between dynamic DomainError instances sharing the same ErrCode.
+func (e *DomainError) Is(target error) bool {
+	t, ok := target.(*DomainError)
+	if !ok || t == nil {
+		return false
+	}
+	if e.ErrCode != "" && t.ErrCode != "" {
+		return e.ErrCode == t.ErrCode
+	}
+	return e.Code == t.Code && e.Message == t.Message
+}
 
 var (
 	ErrSessionClosed    = &DomainError{Code: 400, ErrCode: "SESSION_NOT_OPEN", Message: "sesi presensi telah berakhir atau belum dibuka"}

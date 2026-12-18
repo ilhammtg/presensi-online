@@ -117,10 +117,11 @@ func (h *AttendanceHandler) ScanAttendance(c *gin.Context) {
 		"scanned_at":      result.ScannedAt,
 		"distance_meters": result.Distance,
 		"schedule_id":     result.ScheduleID,
-		"course_code":     result.CourseCode,
-		"course_name":     result.CourseName,
-		"room_name":       result.RoomName,
-		"meeting_no":      result.MeetingNo,
+		"course_code":      result.CourseCode,
+		"course_name":      result.CourseName,
+		"room_name":        result.RoomName,
+		"matched_location": result.MatchedLocation,
+		"meeting_no":       result.MeetingNo,
 	})
 }
 

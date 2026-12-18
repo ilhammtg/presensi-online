@@ -56,12 +56,16 @@ func (m *mockStudyPlanRepo) FindEnrolledStudentsByScheduleID(ctx context.Context
 }
 
 type mockSessionRepo struct {
+	sessionByID     *domain.ClassSession
 	expiredSessions []*domain.ClassSession
 	closedSessions  []uuid.UUID
 }
 
 func (m *mockSessionRepo) Create(ctx context.Context, cs *domain.ClassSession) error { return nil }
 func (m *mockSessionRepo) FindByID(ctx context.Context, id uuid.UUID) (*domain.ClassSession, error) {
+	if m.sessionByID != nil && m.sessionByID.ID == id {
+		return m.sessionByID, nil
+	}
 	return nil, nil
 }
 func (m *mockSessionRepo) FindByScheduleID(ctx context.Context, scheduleID uuid.UUID) ([]*domain.ClassSession, error) {
@@ -273,5 +277,41 @@ func TestAutoCloseExpiredSessions(t *testing.T) {
 	}
 	if len(attRepo.autoMarkedAlpaSessions) != 1 || attRepo.autoMarkedAlpaSessions[0] != expiredSessionID {
 		t.Errorf("expected session %s to have auto-marked alpa, got %v", expiredSessionID, attRepo.autoMarkedAlpaSessions)
+	}
+}
+
+func TestMarkPermissionAllowsClosedSessionAndEnforcesOwnership(t *testing.T) {
+	sessionID := uuid.New()
+	scheduleID := uuid.New()
+	lecturerID := uuid.New()
+	otherLecturerID := uuid.New()
+	studentID := uuid.New()
+
+	sessRepo := &mockSessionRepo{
+		sessionByID: &domain.ClassSession{
+			ID:         sessionID,
+			ScheduleID: scheduleID,
+			MeetingNo:  2,
+			IsOpen:     false,
+		},
+	}
+	schedRepo := &mockScheduleRepo{
+		schedule: &domain.ClassSchedule{
+			ID:         scheduleID,
+			LecturerID: lecturerID,
+			CourseName: "Pemrograman Web",
+		},
+	}
+	attRepo := &mockAttendanceRepo{}
+	uc := NewSessionUseCase(sessRepo, schedRepo, &mockStudyPlanRepo{}, attRepo, &mockQRCache{}, &mockSessionCache{}, nil, 5)
+
+	// Owner lecturer can correct attendance on a closed session
+	if err := uc.MarkPermission(context.Background(), sessionID, studentID, lecturerID, domain.StatusIzin, "Izin via WA"); err != nil {
+		t.Fatalf("expected MarkPermission on closed session to succeed for owner, got %v", err)
+	}
+
+	// Non-owner lecturer is forbidden
+	if err := uc.MarkPermission(context.Background(), sessionID, studentID, otherLecturerID, domain.StatusIzin, ""); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for non-owner lecturer, got %v", err)
 	}
 }

@@ -32,6 +32,7 @@ type SessionUseCase struct {
 	qrCache        domain.QRTokenCache
 	sessionCache   domain.SessionCache
 	broadcaster    SessionBroadcaster
+	notifUC        *NotificationUseCase
 	periodSeconds  int
 
 	mu        sync.Mutex
@@ -63,6 +64,11 @@ func NewSessionUseCase(
 		periodSeconds:  periodSeconds,
 		stopChans:      make(map[uuid.UUID]chan struct{}),
 	}
+}
+
+// SetNotificationUseCase attaches the notification dispatcher to SessionUseCase.
+func (uc *SessionUseCase) SetNotificationUseCase(notifUC *NotificationUseCase) {
+	uc.notifUC = notifUC
 }
 
 // OpenSessionRequest contains the data needed to open a new attendance session.
@@ -180,6 +186,30 @@ func (uc *SessionUseCase) OpenSession(ctx context.Context, req OpenSessionReques
 	// BR-SEC-02: Dynamic Rolling QR Code via WebSocket (every 10-15 seconds)
 	uc.startRollingQR(session.ID, req.ScheduleID)
 
+	// Push notification to all enrolled students
+	if uc.notifUC != nil {
+		if enrolled, err := uc.studyPlanRepo.FindEnrolledStudentsByScheduleID(ctx, req.ScheduleID); err == nil && len(enrolled) > 0 {
+			studentIDs := make([]uuid.UUID, 0, len(enrolled))
+			for _, st := range enrolled {
+				studentIDs = append(studentIDs, st.StudentID)
+			}
+			uc.notifUC.NotifyUsers(
+				ctx,
+				studentIDs,
+				fmt.Sprintf("Presensi Dibuka: %s", schedule.CourseName),
+				fmt.Sprintf("Pertemuan ke-%d (%s) telah dibuka selama %d menit. Segera scan QR di kelas.", req.MeetingNo, schedule.CourseCode, dur),
+				"session_opened",
+				map[string]interface{}{
+					"schedule_id": schedule.ID.String(),
+					"session_id":  session.ID.String(),
+					"course_code": schedule.CourseCode,
+					"course_name": schedule.CourseName,
+					"meeting_no":  req.MeetingNo,
+				},
+			)
+		}
+	}
+
 	return session, nil
 }
 
@@ -276,6 +306,27 @@ func (uc *SessionUseCase) CloseSession(ctx context.Context, req CloseSessionRequ
 		uc.broadcaster.BroadcastSessionClosed(session.ScheduleID, req.SessionID)
 	}
 
+	if uc.notifUC != nil {
+		if enrolled, err := uc.studyPlanRepo.FindEnrolledStudentsByScheduleID(ctx, session.ScheduleID); err == nil && len(enrolled) > 0 {
+			studentIDs := make([]uuid.UUID, 0, len(enrolled))
+			for _, st := range enrolled {
+				studentIDs = append(studentIDs, st.StudentID)
+			}
+			uc.notifUC.NotifyUsers(
+				ctx,
+				studentIDs,
+				fmt.Sprintf("Sesi Presensi Ditutup: %s", schedule.CourseName),
+				fmt.Sprintf("Pertemuan ke-%d (%s) telah ditutup oleh dosen.", session.MeetingNo, schedule.CourseCode),
+				"session_closed",
+				map[string]interface{}{
+					"schedule_id": schedule.ID.String(),
+					"session_id":  session.ID.String(),
+					"meeting_no":  session.MeetingNo,
+				},
+			)
+		}
+	}
+
 	return nil
 }
 
@@ -337,25 +388,34 @@ func (uc *SessionUseCase) GetClassRecap(ctx context.Context, scheduleID uuid.UUI
 	return uc.attendanceRepo.GetClassRecap(ctx, scheduleID)
 }
 
-// MarkPermission marks a student as izin or sakit during an active attendance session with audit trail.
+// MarkPermission marks or corrects a student's attendance status (hadir, izin, sakit, alpa)
+// for either an open or closed session, with lecturer ownership check and audit trail.
 func (uc *SessionUseCase) MarkPermission(ctx context.Context, sessionID, studentID, lecturerID uuid.UUID, status domain.AttendanceStatus, notes string) error {
 	if status != domain.StatusIzin && status != domain.StatusSakit && status != domain.StatusAlpa && status != domain.StatusHadir {
-		return fmt.Errorf("invalid attendance status: %s", status)
+		return &domain.DomainError{Code: 400, Message: fmt.Sprintf("status presensi tidak valid: %s", status)}
 	}
 
 	session, err := uc.sessionRepo.FindByID(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("sesi perkuliahan tidak ditemukan: %w", err)
 	}
-	if !session.IsOpen {
-		return &domain.DomainError{Code: 400, Message: "izin hanya dapat diberikan saat proses absensi/sesi perkuliahan sedang berlangsung"}
+	if session == nil {
+		return domain.ErrNotFound
+	}
+
+	var sched *domain.ClassSchedule
+	if s, schedErr := uc.scheduleRepo.FindByID(ctx, session.ScheduleID); schedErr == nil && s != nil {
+		sched = s
+		if sched.LecturerID != uuid.Nil && sched.LecturerID != lecturerID {
+			return domain.ErrForbidden
+		}
 	}
 
 	if err := uc.attendanceRepo.MarkPermission(ctx, sessionID, studentID, lecturerID, status, notes); err != nil {
 		return err
 	}
 
-	if uc.broadcaster != nil {
+	if uc.broadcaster != nil && session.IsOpen {
 		notesCopy := notes
 		now := time.Now()
 		_ = uc.broadcaster.PublishAttendanceRecorded(session.ID, &domain.Attendance{
@@ -365,6 +425,25 @@ func (uc *SessionUseCase) MarkPermission(ctx context.Context, sessionID, student
 			Notes:     &notesCopy,
 			ScannedAt: &now,
 		})
+	}
+
+	if uc.notifUC != nil {
+		courseName := "Perkuliahan"
+		if sched != nil && sched.CourseName != "" {
+			courseName = sched.CourseName
+		}
+		uc.notifUC.NotifyUser(
+			ctx,
+			studentID,
+			fmt.Sprintf("Status Presensi Diperbarui: %s", courseName),
+			fmt.Sprintf("Dosen menandai kehadiran Anda pada Pertemuan ke-%d sebagai %s.", session.MeetingNo, strings.ToUpper(string(status))),
+			"attendance_updated",
+			map[string]interface{}{
+				"session_id": session.ID.String(),
+				"meeting_no": session.MeetingNo,
+				"status":     string(status),
+			},
+		)
 	}
 
 	return nil

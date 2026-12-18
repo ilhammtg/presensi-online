@@ -36,10 +36,11 @@ type ScanAttendanceResult struct {
 	ScannedAt    time.Time               `json:"scanned_at"`
 	Distance     float64                 `json:"distance_meters"`
 	ScheduleID   uuid.UUID               `json:"schedule_id"`
-	CourseCode   string                  `json:"course_code"`
-	CourseName   string                  `json:"course_name"`
-	RoomName     string                  `json:"room_name"`
-	MeetingNo    int                     `json:"meeting_no"`
+	CourseCode      string                  `json:"course_code"`
+	CourseName      string                  `json:"course_name"`
+	RoomName        string                  `json:"room_name"`
+	MatchedLocation string                  `json:"matched_location,omitempty"`
+	MeetingNo       int                     `json:"meeting_no"`
 }
 
 // OverrideAttendanceRequest contains the parameters for a lecturer overriding attendance status.
@@ -60,6 +61,7 @@ type AttendanceUseCase struct {
 	roomRepo       domain.RoomRepository
 	systemRepo     domain.SystemAdminRepository
 	wsPublisher    WSPublisher
+	notifUC        *NotificationUseCase
 }
 
 // WSPublisher is an interface for broadcasting WebSocket events.
@@ -89,6 +91,11 @@ func NewAttendanceUseCase(
 		systemRepo:     systemRepo,
 		wsPublisher:    wsPublisher,
 	}
+}
+
+// SetNotificationUseCase attaches the notification dispatcher to AttendanceUseCase.
+func (uc *AttendanceUseCase) SetNotificationUseCase(notifUC *NotificationUseCase) {
+	uc.notifUC = notifUC
 }
 
 // ScanAttendance executes the 7-step attendance validation pipeline
@@ -162,7 +169,7 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		return nil, domain.ErrAlreadySubmitted
 	}
 
-	// ─── Step 5: Validate Geofence (Haversine formula & Multi-point) ──────────
+	// ─── Step 5: Validate Geofence (Haversine formula & Multi-point DB) ───────
 	schedule, err := uc.scheduleRepo.FindByID(ctx, session.ScheduleID)
 	if err != nil {
 		return nil, fmt.Errorf("schedule lookup failed: %w", err)
@@ -173,43 +180,101 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		return nil, fmt.Errorf("room lookup failed: %w", err)
 	}
 
-	radiusMeters := room.RadiusMeters
-	if radiusMeters <= 0 {
-		radiusMeters = 50 // default radius aman jika belum diset
+	type geofencePoint struct {
+		name   string
+		lat    float64
+		lng    float64
+		radius int
 	}
 
-	roomDist := HaversineDistance(req.Latitude, req.Longitude, room.Latitude, room.Longitude)
-	isWithinGeofence := false
-	if room.Latitude != 0 || room.Longitude != 0 {
-		isWithinGeofence = roomDist <= float64(radiusMeters)
+	geofenceMode := "CAMPUS_AND_ROOM"
+	var campusLocs []*domain.CampusLocation
+	if uc.systemRepo != nil {
+		if cfg, cfgErr := uc.systemRepo.GetCampusApiConfig(ctx); cfgErr == nil && cfg != nil && strings.TrimSpace(cfg.GeofenceMode) != "" {
+			geofenceMode = strings.ToUpper(strings.TrimSpace(cfg.GeofenceMode))
+		}
+		if locs, locErr := uc.systemRepo.GetActiveCampusLocations(ctx); locErr == nil {
+			campusLocs = locs
+		}
 	}
-	minDistance := roomDist
 
-	// Check multi-point campus locations if room check fails or room has no coords
-	if !isWithinGeofence && uc.systemRepo != nil {
-		campusLocs, err := uc.systemRepo.GetActiveCampusLocations(ctx)
-		if err == nil {
-			for _, loc := range campusLocs {
-				locRadius := loc.RadiusMeters
-				if locRadius <= 0 {
-					locRadius = 50
-				}
-				d := HaversineDistance(req.Latitude, req.Longitude, loc.Latitude, loc.Longitude)
-				if minDistance == 0 || d < minDistance {
-					minDistance = d
-				}
-				if d <= float64(locRadius) {
-					isWithinGeofence = true
-					break
-				}
+	hasRoomCoords := room.Latitude != 0 || room.Longitude != 0
+	roomRadius := room.RadiusMeters
+	if roomRadius <= 0 {
+		roomRadius = 50
+	}
+
+	var candidates []geofencePoint
+	includeRoom := hasRoomCoords && (geofenceMode != "CAMPUS_ONLY" || len(campusLocs) == 0)
+	includeCampus := geofenceMode != "ROOM_ONLY" || !hasRoomCoords
+
+	if includeRoom {
+		roomLabel := strings.TrimSpace(room.Name)
+		if roomLabel == "" {
+			roomLabel = "Ruang Kelas"
+		}
+		candidates = append(candidates, geofencePoint{
+			name:   roomLabel,
+			lat:    room.Latitude,
+			lng:    room.Longitude,
+			radius: roomRadius,
+		})
+	}
+	if includeCampus {
+		for _, loc := range campusLocs {
+			if loc == nil || (loc.Latitude == 0 && loc.Longitude == 0) {
+				continue
 			}
+			locRadius := loc.RadiusMeters
+			if locRadius <= 0 {
+				locRadius = 80
+			}
+			locName := strings.TrimSpace(loc.Name)
+			if locName == "" {
+				locName = "Titik Kampus"
+			}
+			candidates = append(candidates, geofencePoint{
+				name:   locName,
+				lat:    loc.Latitude,
+				lng:    loc.Longitude,
+				radius: locRadius,
+			})
+		}
+	}
+
+	if len(candidates) == 0 {
+		return nil, domain.ErrOutsideGeofence
+	}
+
+	isWithinGeofence := false
+	bestMatchDist := math.MaxFloat64
+	bestMatchName := ""
+	nearestDist := math.MaxFloat64
+	nearestName := ""
+	nearestRadius := 50
+
+	for _, pt := range candidates {
+		d := HaversineDistance(req.Latitude, req.Longitude, pt.lat, pt.lng)
+		if d < nearestDist {
+			nearestDist = d
+			nearestName = pt.name
+			nearestRadius = pt.radius
+		}
+		if d <= float64(pt.radius) && d < bestMatchDist {
+			isWithinGeofence = true
+			bestMatchDist = d
+			bestMatchName = pt.name
 		}
 	}
 
 	if !isWithinGeofence {
-		return nil, domain.ErrOutsideGeofence
+		return nil, &domain.DomainError{
+			Code:    422,
+			ErrCode: "OUT_OF_RADIUS",
+			Message: fmt.Sprintf("anda berada di luar radius presensi (jarak terdekat %.0fm dari %s, batas radius %dm)", nearestDist, nearestName, nearestRadius),
+		}
 	}
-	distance := minDistance
+	distance := bestMatchDist
 
 	// ─── Step 6: Evaluate Attendance Time (tepat waktu / terlambat dari opened_at) ──
 	now := time.Now()
@@ -239,9 +304,25 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		return nil, fmt.Errorf("failed to record attendance: %w", err)
 	}
 
-	// ─── Step 8: Broadcast WebSocket event ─────────────────────────────────────
+	// ─── Step 8: Broadcast WebSocket event & Push Notification ────────────────
 	if uc.wsPublisher != nil {
 		_ = uc.wsPublisher.PublishAttendanceRecorded(req.SessionID, attendance)
+	}
+	if uc.notifUC != nil {
+		uc.notifUC.NotifyUser(
+			ctx,
+			req.StudentID,
+			fmt.Sprintf("Presensi Tercatat: %s", schedule.CourseName),
+			fmt.Sprintf("Kehadiran Pertemuan ke-%d tercatat sebagai %s (jarak %.0fm).", session.MeetingNo, strings.ToUpper(string(status)), distance),
+			"attendance_recorded",
+			map[string]interface{}{
+				"session_id":      session.ID.String(),
+				"schedule_id":     schedule.ID.String(),
+				"attendance_id":   attendance.ID.String(),
+				"status":          string(status),
+				"distance_meters": distance,
+			},
+		)
 	}
 
 	return &ScanAttendanceResult{
@@ -251,10 +332,11 @@ func (uc *AttendanceUseCase) ScanAttendance(ctx context.Context, req ScanAttenda
 		ScannedAt:    scannedAt,
 		Distance:     distance,
 		ScheduleID:   schedule.ID,
-		CourseCode:   schedule.CourseCode,
-		CourseName:   schedule.CourseName,
-		RoomName:     room.Name,
-		MeetingNo:    session.MeetingNo,
+		CourseCode:      schedule.CourseCode,
+		CourseName:      schedule.CourseName,
+		RoomName:        room.Name,
+		MatchedLocation: bestMatchName,
+		MeetingNo:       session.MeetingNo,
 	}, nil
 }
 
